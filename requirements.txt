@@ -1,0 +1,19 @@
+# PyTorch는 README의 명령으로 '먼저' 설치하세요(GPU용 CUDA 빌드).
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+ultralytics==8.4.183
+mcos-decoder==0.1.0
+numpy
+scipy
+pandas
+openpyxl
+scikit-learn
+einops
+matplotlib
+pyyaml
+tqdm
+pillow
+pytest
+# 파운데이션 모델(DINOv2, HuggingFace) + LoRA 미세조정 — lora 프로필
+transformers>=4.44
+peft>=0.12
+# (선택) YOLOE 제로샷 기준선용 토크나이저는 Git이 필요해 따로 설치: README 참고

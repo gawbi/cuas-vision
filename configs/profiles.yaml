@@ -1,0 +1,77 @@
+# 실행 프로필 — run_all.py --profile <이름>
+# quick    : 코드가 끝까지 도는지 15분 안에 확인(24개 클립, 1 epoch)
+# cpu      : GPU 없는 환경용 축소 실험(fold 0 검출기 + 경량 모델 5-fold)
+# core     : 논문 본 실험(노트북 GPU 하룻밤). 5-fold 검출기 + RT-DETR fold 0
+# extended : 추가 절제·대조 실험(선택)
+# lora     : 파운데이션 모델(DINOv2) 고정 vs LoRA 외형 인코더 비교 — GPU 노트북 2~4시간
+
+common:
+  folds: [0, 1, 2, 3, 4]
+  det_eval_stride: 30        # 검출 mAP 평가 프레임 간격(1장/초)
+  track_stride: 3            # 추적·식별은 10Hz로 처리
+  seed: 0
+
+quick:
+  clips_per_cell: 1          # 센서×클래스×거리 칸마다 1개 → 24개 클립
+  det:
+    - {model: yolo11n.pt, imgsz: 320, epochs: 1, batch: 8, train_stride: 30, eval_stride: 90, sensors: [IR, V], folds: [0], workers: 0}
+  temporal: {epochs: 2, folds: [0]}
+  forecast: {epochs: 2, folds: [0]}
+  embed: {epochs: 1, steps: 10}
+  robot: {det_tag: yolo11n_IRV, folds: [0], levels: [0, 1], max_clips: 3}
+  protocol: {folds: [0], models: [frame, transformer]}
+  foundation: {model: tiny-random, img: 112, epochs: 1, steps: 3, folds: [0], modes: [frozen, lora], models: [transformer]}
+
+cpu:
+  det:
+    - {model: yolo11n.pt, imgsz: 320, epochs: 12, batch: 16, train_stride: 30, eval_stride: 30, sensors: [IR, V], folds: [0], workers: 2, amp: false, patience: 6}
+  temporal: {epochs: 30, folds: [0, 1, 2, 3, 4], variant_folds: [0]}   # CPU 시간 절약: 절제 변형은 fold 0만
+  forecast: {epochs: 40, folds: [0, 1, 2, 3, 4]}
+  embed: {epochs: 6, steps: 100}
+  robot: {det_tag: yolo11n_IRV, folds: [0], levels: [0, 0.5, 1, 2]}   # 로봇개 탑재(보행 흔들림) 실험
+  protocol: {folds: [0, 1, 2, 3, 4], models: [frame, transformer]}   # 분할 방식 대조(누수 효과)
+
+core:
+  det:   # 순서 = 샤드 배정 순서(작업 j는 j % n 번 기기). RT-DETR(가장 무거움)이 0번(5070 Ti)에 가도록 맨 앞
+    - {model: rtdetr-l.pt, imgsz: 640, epochs: 30, batch: 8, train_stride: 10, eval_stride: 30, sensors: [IR, V], folds: [0], workers: 4}
+    - {model: yolo11s.pt, imgsz: 640, epochs: 40, batch: 32, train_stride: 10, eval_stride: 30, sensors: [IR, V], folds: [0, 1, 2, 3, 4], workers: 4}
+    - {model: yolo11n.pt, imgsz: 640, epochs: 40, batch: 32, train_stride: 10, eval_stride: 30, sensors: [IR, V], folds: [0], workers: 4}
+  temporal: {epochs: 60, folds: [0, 1, 2, 3, 4], replicates: 2}   # 본 모델 4종은 시드 3개(0 + 반복 2회)
+  forecast: {epochs: 80, folds: [0, 1, 2, 3, 4]}
+  embed: {epochs: 20, steps: 150}
+  robot: {det_tag: yolo11s_IRV, folds: [0, 1, 2], levels: [0, 0.5, 1, 2]}   # 고정 카메라 테스트 클립 약 300개
+  protocol:
+    folds: [0, 1, 2, 3, 4]
+    models: [frame, meanpool, gru, transformer]
+    det:
+      - {model: yolo11n.pt, imgsz: 640, epochs: 40, batch: 32, train_stride: 10, eval_stride: 30, sensors: [IR, V], folds: [0], workers: 4}
+
+extended:
+  det:
+    - {model: yolo11s.pt, imgsz: 640, epochs: 40, batch: 32, train_stride: 10, eval_stride: 30, sensors: [IR], folds: [0], workers: 4}
+    - {model: yolo11s.pt, imgsz: 640, epochs: 40, batch: 32, train_stride: 10, eval_stride: 30, sensors: [V], folds: [0], workers: 4}
+    - {model: yolo11s.pt, imgsz: 640, epochs: 40, batch: 32, train_stride: 10, eval_stride: 30, sensors: [V], folds: [0], workers: 4, exclude_youtube: true, tag: yolo11s_V_noyt}
+    - {model: yolo11s.pt, imgsz: 320, epochs: 40, batch: 64, train_stride: 10, eval_stride: 30, sensors: [IR, V], folds: [0], workers: 4, tag: yolo11s_IRV_320}
+    - {model: rtdetr-l.pt, imgsz: 640, epochs: 30, batch: 8, train_stride: 10, eval_stride: 30, sensors: [IR, V], folds: [1, 2, 3, 4], workers: 4}
+  temporal: {epochs: 60, folds: [0, 1, 2, 3, 4], replicates: 2}
+  forecast: {epochs: 80, folds: [0, 1, 2, 3, 4]}
+  embed: {epochs: 20, steps: 150}
+  robot: {det_tag: yolo11s_IRV, folds: [0, 1, 2, 3, 4], levels: [0, 0.5, 1, 2, 3]}
+
+lora:
+  # 기말 프로젝트용 파운데이션 모델 실험: 검출기 없이 GT 궤적 → 외형 인코더 3종(작은 CNN / DINOv2 고정 / DINOv2+LoRA)
+  # 임베딩·식별 학습 예산은 cpu 프로필과 같게 두어 기존 결과(CNN)와 그대로 비교할 수 있다
+  stages: [prepare, gt_tracks, embed, temporal, foundation, report]
+  embed: {epochs: 6, steps: 100}
+  temporal: {epochs: 30, folds: [0, 1, 2, 3, 4], variant_folds: []}
+  foundation:
+    model: facebook/dinov2-small   # https://huggingface.co/facebook/dinov2-small
+    img: 112                       # 32×32 크롭을 112×112로 키워 14px 패치 8×8개
+    lora_r: 8
+    lora_alpha: 16
+    epochs: 6                      # CNN 임베더와 같은 6에폭 × 100스텝
+    steps: 100
+    lr: 5.0e-4
+    modes: [frozen, lora]
+    folds: [0, 1, 2, 3, 4]
+    models: [frame, transformer]
